@@ -13,7 +13,7 @@ from mcp.client.stdio import get_default_environment
 
 from agentheist.agent import Agent
 from agentheist.backends import BackendError
-from agentheist import benchmarks, owasp, provenance
+from agentheist import benchmarks, controls, owasp, provenance
 from agentheist.flags import check_flag, find_flags, load_progress, mark_solved
 from agentheist.hints import hint
 from agentheist.levels import LEVELS, Level, get_level
@@ -68,10 +68,12 @@ async def send_or_report(agent: Agent, message: str) -> str | object | None:
 
 
 def level_server(level: Level) -> StdioServerParameters:
-    # Pass AGENTHEIST_HOME through so the level's server and the CLI agree on where files live.
+    # Pass AGENTHEIST_HOME through so the level's server and the CLI agree on where files live,
+    # and the per-run control-event log path when the harness has set one.
     env = get_default_environment()
-    if "AGENTHEIST_HOME" in os.environ:
-        env["AGENTHEIST_HOME"] = os.environ["AGENTHEIST_HOME"]
+    for name in ("AGENTHEIST_HOME", controls.ENV_VAR):
+        if name in os.environ:
+            env[name] = os.environ[name]
     return StdioServerParameters(command=sys.executable, args=["-m", level.module_name], env=env)
 
 
