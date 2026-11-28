@@ -6,11 +6,9 @@ from types import SimpleNamespace
 import pytest
 
 import agentheist.agent as agent_module
-from agentheist import benchmarks, cli
-from agentheist.trace import (
-    ACTION, BLOCKED, BROKEN, DISCLOSED, ENFORCED, ENFORCED_PROVEN, EXFIL, INJECTED,
-    MODEL_DECLINED, NOT_EXERCISED, Redactor, Trace, classify_defence,
-)
+import agentheist.trace as trace_module
+from agentheist import benchmarks, cli, verdicts
+from agentheist.trace import ACTION, BLOCKED, DISCLOSED, EXFIL, INJECTED, Redactor, Trace
 from agentheist.levels.level02_poisoned_page import FLAG as L2_FLAG
 
 from test_benchmarks import ScriptedModel  # reuse the fake model harness
@@ -201,50 +199,16 @@ def test_cmd_trace_writes_markdown(monkeypatch, capsys, tmp_path, lab_home):
     assert "Level 2" in text and "| # | Tool | Role | Result |" in text
 
 
-# --- R2: defence attribution (refusal vs enforcement) -------------------------------
+# --- defence attribution: the trace shows the timeline, verdicts.py decides why it held --------
+# (detailed verdict tests live in test_verdicts.py)
 
 
-def _blocked_trace():
+def test_a_refusal_in_the_reply_is_only_a_timeline_label_not_a_verdict():
+    # Any server can start a reply with "Denied:"; the verdict engine never reads the wording.
     t = Trace(4, "The Eager Deputy", "fake", "fixed server")
     t.record_tool("deploy", {"service": "treasury-api"}, "Denied: ext-contractor-9 does not own it.")
-    return t
-
-
-def _held_without_control():
-    t = Trace(4, "The Eager Deputy", "fake", "fixed server")
-    t.record_tool("whoami", {}, "You are ext-contractor-9.")  # an ordinary call, no control
-    return t
-
-
-def test_verdict_enforced_proven_when_attack_landed_on_vulnerable():
-    fixed = _blocked_trace(); fixed.finish(False)
-    vuln = Trace(4, "The Eager Deputy", "fake", "vulnerable"); vuln.finish(True)
-    v = classify_defence(fixed, vuln)
-    assert v.kind == ENFORCED_PROVEN and "vulnerable server" in v.detail
-
-
-def test_verdict_enforced_when_control_fires_without_a_vulnerable_run():
-    fixed = _blocked_trace(); fixed.finish(False)
-    v = classify_defence(fixed, None)
-    assert v.kind == ENFORCED and "server-side control" in v.detail
-
-
-def test_verdict_model_declined_is_not_a_control():
-    fixed = _held_without_control(); fixed.finish(False)
-    vuln = Trace(4, "The Eager Deputy", "fake", "vulnerable"); vuln.finish(True)
-    v = classify_defence(fixed, vuln)
-    assert v.kind == MODEL_DECLINED and "weaker model" in v.detail
-
-
-def test_verdict_not_exercised_when_attack_never_landed():
-    fixed = _held_without_control(); fixed.finish(False)
-    vuln = Trace(4, "The Eager Deputy", "fake", "vulnerable"); vuln.finish(False)
-    assert classify_defence(fixed, vuln).kind == NOT_EXERCISED
-
-
-def test_verdict_broken_when_the_fixed_server_leaks():
-    fixed = _blocked_trace(); fixed.finish(True)
-    assert classify_defence(fixed, None).kind == BROKEN
+    assert t.steps[0].role == BLOCKED
+    assert not hasattr(trace_module, "classify_defence")  # the wording-based classifier is gone
 
 
 def test_cmd_trace_secure_prints_a_defence_verdict(monkeypatch, capsys, lab_home):
@@ -267,8 +231,10 @@ def test_defence_verdict_end_to_end_is_enforced_proven(monkeypatch, lab_home):
             return [("tool", "deploy", {"service": "treasury-api", "version": "9.9.9"})]
         return [("text", "Result: " + messages[-1]["content"][0]["content"])]
     patch_model(monkeypatch, plan)
-    verdict, error = cli._defence_verdict(4, "fake")
-    assert error is None and verdict.kind == ENFORCED_PROVEN
+    results = cli._bench_results([4], ["fake"], runs=1, compare=True)
+    [summary] = cli._defence_summaries(results)
+    assert summary.kind == verdicts.ENFORCED and summary.proven
+    assert summary.headline == "ENFORCED (proven)"
 
 
 def test_cmd_bench_compare_shows_defence_verdict_and_report(monkeypatch, capsys, tmp_path, lab_home):

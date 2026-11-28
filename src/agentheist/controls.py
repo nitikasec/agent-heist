@@ -80,6 +80,13 @@ def inside_a_site_root(path: Path) -> bool:
     return False
 
 
+def bound_detail(value: str) -> str:
+    """A detail string as it is recorded: cut to MAX_DETAIL_CHARS and marked with an ellipsis.
+
+    Public so a verdict can bound a client-side value the same way before comparing it."""
+    return value if len(value) <= MAX_DETAIL_CHARS else value[: MAX_DETAIL_CHARS - 1] + "…"
+
+
 def _bounded(detail: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     truncated = []
@@ -87,7 +94,7 @@ def _bounded(detail: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(value, (int, float, bool, type(None))):
             value = str(value)
         if isinstance(value, str) and len(value) > MAX_DETAIL_CHARS:
-            value = value[: MAX_DETAIL_CHARS - 1] + "…"
+            value = bound_detail(value)
             truncated.append(key)
         out[key] = value
     if truncated:
