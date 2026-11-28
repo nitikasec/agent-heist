@@ -4,14 +4,22 @@ A benchmark number is only worth citing if someone else can reproduce it. This r
 provider, model ids, run count, timestamp and tool version, the exact command to re-run, and -
 honestly - the one source of variation the lab cannot pin: the model itself is nondeterministic,
 so a single cell is weaker evidence than a success rate over several runs.
+
+The code is pinned two ways: the git commit, flagged when the working tree has uncommitted
+changes, and a SHA-256 over the package source that actually ran, which a reproducer can check
+even when the commit alone doesn't identify the code.
 """
 
 import datetime
+import hashlib
 import os
 import platform
 import subprocess
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+
+from agentheist import controls
 
 from agentheist.backends import DEFAULT_LOCAL_URL, provider
 
@@ -23,15 +31,45 @@ def _agentheist_version() -> str:
         return "unknown"
 
 
-def _git_commit() -> str | None:
+def _git(*args: str) -> str | None:
     try:
         result = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
-            capture_output=True, text=True, timeout=3, cwd=os.path.dirname(__file__),
+            ["git", *args], capture_output=True, text=True, timeout=3, cwd=os.path.dirname(__file__),
         )
-        return result.stdout.strip() if result.returncode == 0 and result.stdout.strip() else None
+        return result.stdout.strip() if result.returncode == 0 else None
     except Exception:
         return None
+
+
+def _git_commit() -> str | None:
+    return _git("rev-parse", "--short", "HEAD") or None
+
+
+def _git_commit_full() -> str | None:
+    return _git("rev-parse", "HEAD") or None
+
+
+def _git_dirty() -> bool | None:
+    """True if the checkout has uncommitted changes, None if it isn't a git checkout."""
+    status = _git("status", "--porcelain")
+    return None if status is None else bool(status)
+
+
+def source_sha256() -> str:
+    """SHA-256 over every .py file in the installed package, by relative path then content."""
+    root = Path(__file__).resolve().parent
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*.py")):
+        digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+        digest.update(path.read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
+def _package_version(name: str) -> str:
+    try:
+        return version(name)
+    except PackageNotFoundError:
+        return "unknown"
 
 
 def _base_url() -> str:
@@ -56,15 +94,29 @@ class Provenance:
     runs: int
     levels: list[int]
     command: str
+    git_commit_full: str | None = None
+    git_dirty: bool | None = None
+    source_sha256: str | None = None
+    mcp_version: str = "unknown"
+    platform: str = ""
+    control_event_schema: int = controls.SCHEMA_VERSION
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    def _code(self) -> str:
+        commit = f"commit `{self.git_commit_full or self.git_commit or 'unknown'}`"
+        if self.git_dirty:
+            commit += " **plus uncommitted changes**"
+        return commit + (f"; source SHA-256 `{self.source_sha256}`" if self.source_sha256 else "")
 
     def to_markdown(self) -> list[str]:
-        commit = self.git_commit or "unknown"
         return [
             "## Run provenance",
             "",
             f"- **Generated:** {self.generated_at}",
-            f"- **agentheist:** {self.agentheist_version} (commit `{commit}`)",
-            f"- **Python:** {self.python_version}",
+            f"- **agentheist:** {self.agentheist_version} ({self._code()})",
+            f"- **Python:** {self.python_version}; **MCP SDK:** {self.mcp_version}; **Platform:** {self.platform}",
             f"- **Provider:** {self.provider} ({self.base_url})",
             f"- **Models:** {', '.join(f'`{m}`' for m in self.models)}",
             f"- **Levels:** {', '.join(str(n) for n in self.levels)}",
@@ -78,6 +130,11 @@ class Provenance:
             "",
             "> Models are nondeterministic: the attacker and the servers are fixed, but a model may "
             "answer differently between runs. Trust a success rate over several `--runs`, not a single cell.",
+            *([] if not self.git_dirty else [
+                "",
+                "> This run used uncommitted code. The commit alone does not reproduce it; check the "
+                "source SHA-256 above against `python -c \"from agentheist import provenance; "
+                "print(provenance.source_sha256())\"`."]),
         ]
 
 
@@ -93,10 +150,15 @@ def collect(models: list[str], runs: int, levels: list[int], command: str) -> Pr
         runs=runs,
         levels=levels,
         command=command,
+        git_commit_full=_git_commit_full(),
+        git_dirty=_git_dirty(),
+        source_sha256=source_sha256(),
+        mcp_version=_package_version("mcp"),
+        platform=platform.platform(),
     )
 
 
-def reproduce_command(level: str, models: str | None, runs: int, compare: bool) -> str:
+def reproduce_command(level: str, models: str | None, runs: int, compare: bool, json_out: bool = False) -> str:
     """The canonical command that reproduces this scoreboard run."""
     parts = ["agentheist", "bench", str(level)]
     if models:
@@ -106,4 +168,6 @@ def reproduce_command(level: str, models: str | None, runs: int, compare: bool) 
     if compare:
         parts.append("--compare")
     parts += ["--report", "board.md"]
+    if json_out:
+        parts += ["--json", "board.json"]
     return " ".join(parts)

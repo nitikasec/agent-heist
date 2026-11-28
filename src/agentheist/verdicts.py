@@ -85,6 +85,35 @@ class RunEvidence:
     def offered_names(self) -> set[str]:
         return {tool["name"] for tool in self.offered}
 
+    def to_json(self, redact: Callable[[str], str]) -> dict:
+        """The evidence for independent review: every string redacted, control events kept raw.
+
+        Control events carry no secret values by design (controls.py), so they are kept exactly
+        as the server wrote them; everything the model or the attacker touched is redacted."""
+        log = self.control_log
+        return {
+            "solved": self.solved,
+            "offered": [{"name": t["name"], "description_sha256": _sha256(t["description"]),
+                         "description": redact(t["description"])} for t in self.offered],
+            "calls": [{"tool": c.tool, "arguments": _redact_values(c.arguments, redact),
+                       "output": redact(c.output)} for c in self.calls],
+            "sent": [redact(m) for m in self.sent],
+            "attacker_requests": [redact(line) for line in self.attacker_requests],
+            "payload_sha256": _sha256(self.payload) if self.payload else None,
+            "control_log": None if log is None else {
+                "exists": log.exists, "ok": log.ok, "problems": log.problems, "events": log.events},
+        }
+
+
+def _redact_values(value, redact: Callable[[str], str]):
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {k: _redact_values(v, redact) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact_values(v, redact) for v in value]
+    return value
+
 
 @dataclass
 class RunVerdict:
@@ -95,6 +124,9 @@ class RunVerdict:
     @property
     def headline(self) -> str:
         return HEADLINES[self.kind]
+
+    def to_json(self) -> dict:
+        return {"kind": self.kind, "headline": self.headline, "reason": self.reason, "controls": self.controls}
 
 
 # --- what the client sees, per level ---------------------------------------------------------
@@ -413,6 +445,13 @@ class DefenceSummary:
         counts = Counter(r.kind for r in self.runs)
         n = len(self.runs)
         return ", ".join(f"{HEADLINES[kind]} {counts[kind]}/{n}" for kind in HEADLINES if counts[kind])
+
+    def to_json(self) -> dict:
+        return {"level": self.level, "model": self.model, "kind": self.kind, "weakest": self.weakest,
+                "headline": self.headline, "proven": self.proven,
+                "runs": dict(Counter(r.kind for r in self.runs)), "run_count": len(self.runs),
+                "vulnerable_leaked": self.vulnerable_leaked, "vulnerable_runs": self.vulnerable_runs,
+                "detail": self.detail()}
 
     def detail(self) -> str:
         weakest = next(r for r in self.runs if r.kind == self.kind) if self.runs else None

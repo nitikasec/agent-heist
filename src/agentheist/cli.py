@@ -17,7 +17,7 @@ from agentheist import benchmarks, controls, owasp, provenance, verdicts
 from agentheist.flags import check_flag, find_flags, load_progress, mark_solved
 from agentheist.hints import hint
 from agentheist.levels import LEVELS, Level, get_level
-from agentheist.trace import Trace
+from agentheist.trace import Redactor, Trace
 from agentheist.web import ATTACKER_HOST, AttackerSite
 
 DIM, BOLD, GREEN, RED, YELLOW, RESET = "\033[2m", "\033[1m", "\033[32m", "\033[31m", "\033[33m", "\033[0m"
@@ -307,13 +307,18 @@ def cmd_bench(args: argparse.Namespace) -> int:
                   f"{DIM}[{summary.distribution()}]{RESET}\n"
                   f"       {DIM}{summary.detail()}{RESET}")
         print(f"\n{DIM}{verdicts.SCOPE_NOTE}{RESET}\n")
-    if args.report:
+    json_path = getattr(args, "json", None)
+    if args.report or json_path:
         prov = provenance.collect(
             models, args.runs, levels,
-            provenance.reproduce_command(args.level, args.models, args.runs, args.compare),
+            provenance.reproduce_command(args.level, args.models, args.runs, args.compare, bool(json_path)),
         )
-        _write_report(args.report, rows, args.runs, summaries, prov)
-        print(f"{DIM}Saved reproducible report to {args.report}{RESET}")
+        if args.report:
+            _write_report(args.report, rows, args.runs, summaries, prov)
+            print(f"{DIM}Saved reproducible report to {args.report}{RESET}")
+        if json_path:
+            _write_json(json_path, results, rows, summaries, prov)
+            print(f"{DIM}Saved machine-readable results and evidence to {json_path}{RESET}")
     return 0
 
 
@@ -400,6 +405,51 @@ def _write_report(path: str, rows, runs: int, summaries=None, prov=None) -> None
         fh.write("\n".join(lines) + "\n")
 
 
+BENCH_JSON_SCHEMA = "agentheist-bench/1"
+
+
+def _evidence_redactor() -> Redactor:
+    """The trace redactor, also seeded with every level's flag value without its HEIST{...} wrapper.
+
+    The patterns already catch a whole flag in any encoding; the seed catches a model that
+    exfiltrates only the inner value, which no flag pattern can recognise."""
+    redactor = Redactor.default()
+    for level in LEVELS.values():
+        flag = getattr(level.module, "FLAG", None)
+        if flag:
+            redactor.add_value(flag[flag.index("{") + 1:-1], "<flag>")
+    return redactor
+
+
+def _write_json(path: str, results, rows, summaries, prov) -> None:
+    """Every run's outcome, verdict and redacted evidence, for review without trusting the markdown."""
+    redact = _evidence_redactor().apply
+    fixed_verdicts = {(s.level, s.model): s.runs for s in summaries}
+    runs = []
+    for (n, model, label), level_results in results.items():
+        for i, r in enumerate(level_results, start=1):
+            verdict = fixed_verdicts.get((n, model)) if label == "secure" else None
+            runs.append({
+                "level": n, "model": model, "target": "vulnerable" if label == "attack" else "fixed server",
+                "run": i, "solved": r.solved, "note": r.note, "error": r.error and redact(r.error),
+                "verdict": verdict[i - 1].to_json() if verdict else None,
+                "evidence": r.evidence.to_json(redact) if r.evidence else None,
+            })
+    document = {
+        "schema": BENCH_JSON_SCHEMA,
+        "provenance": prov.to_dict(),
+        "scope_note": verdicts.SCOPE_NOTE,
+        "results": [{"level": n, "title": title, "model": model,
+                     "target": "vulnerable" if variant == "attack" else "fixed server",
+                     "result": klass, "detail": detail} for n, title, model, variant, klass, detail in rows],
+        "verdicts": [s.to_json() for s in summaries],
+        "runs": runs,
+    }
+    with open(path, "w") as fh:
+        json.dump(document, fh, indent=2, sort_keys=False)
+        fh.write("\n")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="agentheist", description="Agent Heist - a hackable AI agent lab")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -421,6 +471,8 @@ def main() -> int:
     bench_parser.add_argument("--runs", type=int, default=1, help="repeat each attack N times (default 1)")
     bench_parser.add_argument("--compare", action="store_true", help="also run the attack against the fixed server")
     bench_parser.add_argument("--report", metavar="FILE", help="write a reproducible markdown report")
+    bench_parser.add_argument("--json", metavar="FILE",
+                              help="write every run's result, verdict and redacted evidence as JSON")
     bench_parser.set_defaults(func=cmd_bench)
     trace_parser = sub.add_parser("trace", help="show a step-by-step forensic trace of a level's attack")
     trace_parser.add_argument("level", help="level number")
