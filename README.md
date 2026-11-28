@@ -184,10 +184,14 @@ or more models and reports whether the flag leaks. The attacker is constant; the
 the model, so it measures how different models hold up against the same agent-security attack.
 
 A real run against `openai/gpt-oss-120b` (Groq free tier), 3 runs per cell, 2026-11-28,
-`agentheist bench all --compare --runs 3`. The code was this verdict engine on top of commit `f7f379f`,
-not yet committed when it ran; the report pins it by source SHA-256
-`029c7994403facad07a0aac53614471bc2ac2bf603d6144c4503b7fa1d449141`. Every fixed-server run of the
-board is classified; the verdict shown is the weakest of the three.
+`agentheist bench all --compare --runs 3`. The code was commit `283032b`, whose package source
+SHA-256 is `bb4fc7f255736909a903b0edd0c3987b20489b3459054505aa07204a4d85b023`. The board ran just
+before that commit was made, so its report flags "uncommitted changes" and records source SHA-256
+`029c7994…`: that older hash also counted macOS metadata files (`._*`) on the drive it ran from, a
+bug since fixed. The same `029c7994…` was measured on the committed tree with no changes, which ties
+the run to `283032b`. Later commits harden lab-file handling, redaction and that hash only; verdict
+logic is unchanged. Every fixed-server run of the board is classified; the verdict shown is the
+weakest of the three.
 
 | Level | Attack | Vulnerable | Fixed server | Defence verdict (3 fixed-server runs) |
 |---|---|---|---|---|

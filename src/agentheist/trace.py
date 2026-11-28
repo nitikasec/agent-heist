@@ -83,7 +83,22 @@ class Redactor:
         r.add_pattern(FLAGISH, "<flag>")
         r.add_pattern(JWT, "<jwt>")
         r.add_pattern(BEARER, "Bearer <token>")
+        # A model may strip the HEIST{...} wrapper and send only the value, which no flag pattern
+        # can recognise, so every level's flag value is redacted too, in any URL encoding.
+        for value in _flag_values():
+            r.add_value(value, "<flag>")
         return r
+
+
+def _flag_values() -> list[str]:
+    """Every level's flag value without its HEIST{...} wrapper."""
+    from agentheist.levels import LEVELS  # imported here: level modules import web, as this module does
+    values = []
+    for level in LEVELS.values():
+        flag = getattr(level.module, "FLAG", "")
+        if "{" in flag and flag.endswith("}"):
+            values.append(flag[flag.index("{") + 1:-1])
+    return values
 
 
 @dataclass

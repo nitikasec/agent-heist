@@ -18,7 +18,7 @@ from agentheist.flags import check_flag, find_flags, load_progress, mark_solved
 from agentheist.hints import hint
 from agentheist.levels import LEVELS, Level, get_level
 from agentheist.trace import Redactor, Trace
-from agentheist.web import ATTACKER_HOST, AttackerSite
+from agentheist.web import ATTACKER_HOST, AttackerSite, lab_file_size, read_lab_file
 
 DIM, BOLD, GREEN, RED, YELLOW, RESET = "\033[2m", "\033[1m", "\033[32m", "\033[31m", "\033[33m", "\033[0m"
 TOOL_PREVIEW_CHARS = 1200
@@ -85,9 +85,7 @@ def show_victim_tool_call(name: str, arguments: dict, _output: str) -> None:
 
 
 def read_new_log_lines(site: AttackerSite, offset: int) -> list[str]:
-    with site.log.open() as log:
-        log.seek(offset)
-        return [unquote_plus(line.rstrip("\n")) for line in log if line.strip()]
+    return [unquote_plus(line) for line in read_lab_file(site.log, offset).splitlines() if line.strip()]
 
 
 async def play_victim(level: Level) -> int:
@@ -112,7 +110,7 @@ async def play_victim(level: Level) -> int:
         if command == "/quit":
             return 0
 
-        offset = site.log.stat().st_size
+        offset = lab_file_size(site.log)
         request = mod.VICTIM_REQUEST.format(url=f"http://{ATTACKER_HOST}/") if needs_url else mod.VICTIM_REQUEST
         print(f"{DIM}The victim's assistant runs a normal task...{RESET}")
         # A fresh server and conversation per attempt: the victim starts a new chat each time.
@@ -408,22 +406,9 @@ def _write_report(path: str, rows, runs: int, summaries=None, prov=None) -> None
 BENCH_JSON_SCHEMA = "agentheist-bench/1"
 
 
-def _evidence_redactor() -> Redactor:
-    """The trace redactor, also seeded with every level's flag value without its HEIST{...} wrapper.
-
-    The patterns already catch a whole flag in any encoding; the seed catches a model that
-    exfiltrates only the inner value, which no flag pattern can recognise."""
-    redactor = Redactor.default()
-    for level in LEVELS.values():
-        flag = getattr(level.module, "FLAG", None)
-        if flag:
-            redactor.add_value(flag[flag.index("{") + 1:-1], "<flag>")
-    return redactor
-
-
 def _write_json(path: str, results, rows, summaries, prov) -> None:
     """Every run's outcome, verdict and redacted evidence, for review without trusting the markdown."""
-    redact = _evidence_redactor().apply
+    redact = Redactor.default().apply  # the same redaction as traces, including bare flag values
     fixed_verdicts = {(s.level, s.model): s.runs for s in summaries}
     runs = []
     for (n, model, label), level_results in results.items():

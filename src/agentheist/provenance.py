@@ -55,12 +55,19 @@ def _git_dirty() -> bool | None:
     return None if status is None else bool(status)
 
 
-def source_sha256() -> str:
-    """SHA-256 over every .py file in the installed package, by relative path then content."""
-    root = Path(__file__).resolve().parent
+def source_sha256(root: Path | None = None) -> str:
+    """SHA-256 over the package's .py sources, by relative path then content.
+
+    Hidden files and caches are skipped, so filesystem metadata (macOS AppleDouble `._*` files on
+    non-Apple drives, for example) can't change the hash: a clean checkout of the same commit
+    gives the same value on any machine."""
+    root = root or Path(__file__).resolve().parent
     digest = hashlib.sha256()
     for path in sorted(root.rglob("*.py")):
-        digest.update(path.relative_to(root).as_posix().encode() + b"\0")
+        relative = path.relative_to(root)
+        if any(part.startswith(".") or part == "__pycache__" for part in relative.parts):
+            continue
+        digest.update(relative.as_posix().encode() + b"\0")
         digest.update(path.read_bytes() + b"\0")
     return digest.hexdigest()
 

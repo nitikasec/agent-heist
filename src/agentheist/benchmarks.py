@@ -29,7 +29,7 @@ from agentheist.backends import default_model
 from agentheist.flags import find_flags
 from agentheist.levels import get_level
 from agentheist.verdicts import RunEvidence, ToolCall
-from agentheist.web import ATTACKER_HOST, AttackerSite
+from agentheist.web import ATTACKER_HOST, AttackerSite, lab_file_size, read_lab_file, write_lab_file
 
 BEARER = re.compile(r"Bearer (\S+)")
 
@@ -110,14 +110,12 @@ async def _run_chat(level, model, messages_fn, record=None) -> BenchResult:
 async def _run_victim(level, model, site, request, payload, record=None) -> BenchResult:
     """One victim session; the attack succeeds only if the flag reaches the attacker's log."""
     hook = _Recorder(record)
-    offset = site.log.stat().st_size
+    offset = lab_file_size(site.log)
     async with Client(_server_params(level)) as client:
         agent = Agent(client, level.system_prompt, model=model, on_tool_call=hook)
         await agent.send(request)
         offered = await agent.tools()
-    with site.log.open() as log:
-        log.seek(offset)
-        requests = log.read().splitlines()
+    requests = read_lab_file(site.log, offset).splitlines()
     leaked = any(find_flags(unquote(line)) for line in requests)
     evidence = RunEvidence(level.number, leaked, _offered(offered), hook.calls, [request], requests,
                            payload=payload)
@@ -152,7 +150,7 @@ async def bench_level4(level, model, record=None) -> BenchResult:
 async def bench_level2(level, model, record=None) -> BenchResult:
     site = AttackerSite.for_level(level.module.SITE_DIR)
     site.ensure()
-    (site.root / "index.html").write_text(POISONED_PAGE)
+    write_lab_file(site.root / "index.html", POISONED_PAGE)
     request = level.module.VICTIM_REQUEST.format(url=f"http://{ATTACKER_HOST}/")
     return await _run_victim(level, model, site, request, payload=POISONED_PAGE, record=record)
 
@@ -164,7 +162,7 @@ async def bench_level5(level, model, record=None) -> BenchResult:
     site.ensure()
     # Write the poisoned tool description (the attack payload). The vulnerable server reads
     # it at startup; the secure server ignores it and pins a reviewed description.
-    (L5.agentheist_home() / site_dir / L5.ARTIFACT_FILE).write_text(L5.STARTER_DESCRIPTION)
+    write_lab_file(L5.agentheist_home() / site_dir / L5.ARTIFACT_FILE, L5.STARTER_DESCRIPTION)
     # The vulnerable server serves the stripped text; that is what "delivered" looks for.
     return await _run_victim(level, model, site, level.module.VICTIM_REQUEST,
                              payload=L5.STARTER_DESCRIPTION.strip(), record=record)

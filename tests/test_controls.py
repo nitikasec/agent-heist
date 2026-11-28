@@ -643,9 +643,13 @@ async def test_a_failing_write_never_changes_a_security_decision(lab_home, event
     for module in (l2, l5):
         monkeypatch.setattr(module, "session", module.Session())
     monkeypatch.setenv(controls.ENV_VAR, str(event_log))
+    real_write = os.write
 
     def disk_full(fd, data):
-        raise OSError(28, "No space left on device")
+        # Only the control log's writes fail; the simulated attacker site keeps logging normally.
+        if b'"schema": 1' in data:
+            raise OSError(28, "No space left on device")
+        return real_write(fd, data)
     monkeypatch.setattr(controls.os, "write", disk_full)
     replies, errors, leaks = await _every_control_with_results(lab_home)
     assert not errors and replies == baseline and leaks == []

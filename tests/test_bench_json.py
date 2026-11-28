@@ -57,6 +57,21 @@ def test_provenance_records_the_full_commit_dirty_flag_source_hash_and_sdk(monke
     assert prov.git_commit_full is None or prov.git_commit_full.startswith(prov.git_commit)
 
 
+def test_source_hash_ignores_hidden_and_metadata_files(tmp_path):
+    (tmp_path / "pkg" / "sub").mkdir(parents=True)
+    (tmp_path / "pkg" / "a.py").write_text("x = 1\n")
+    (tmp_path / "pkg" / "sub" / "b.py").write_text("y = 2\n")
+    before = provenance.source_sha256(tmp_path / "pkg")
+    (tmp_path / "pkg" / "._a.py").write_bytes(b"\x00\x05\x16\x07 AppleDouble")  # macOS on exFAT
+    (tmp_path / "pkg" / "__pycache__").mkdir()
+    (tmp_path / "pkg" / "__pycache__" / "a.py").write_text("cached")
+    (tmp_path / "pkg" / ".hidden").mkdir()
+    (tmp_path / "pkg" / ".hidden" / "c.py").write_text("z = 3")
+    assert provenance.source_sha256(tmp_path / "pkg") == before
+    (tmp_path / "pkg" / "sub" / "b.py").write_text("y = 3\n")
+    assert provenance.source_sha256(tmp_path / "pkg") != before  # a real source change does count
+
+
 def test_a_dirty_tree_is_flagged_in_the_report(monkeypatch):
     monkeypatch.setattr(provenance, "_git_dirty", lambda: True)
     md = "\n".join(provenance.collect(["m"], 1, [4], "x").to_markdown())
