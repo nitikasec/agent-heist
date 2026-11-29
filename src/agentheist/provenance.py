@@ -18,6 +18,7 @@ import subprocess
 from dataclasses import asdict, dataclass
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from agentheist import controls
 
@@ -81,8 +82,17 @@ def _package_version(name: str) -> str:
 
 def _base_url() -> str:
     if provider() == "openai":
-        return os.environ.get("AGENTHEIST_BASE_URL", DEFAULT_LOCAL_URL)
-    return os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
+        return _public_url(os.environ.get("AGENTHEIST_BASE_URL", DEFAULT_LOCAL_URL))
+    return _public_url(os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com"))
+
+
+def _public_url(url: str) -> str:
+    """Scheme, host, port and path only: never credentials, query or fragment, which some
+    endpoints carry (user:pass@host, ?api-key=...) and which a published report must not show."""
+    parts = urlsplit(url.strip())
+    host = parts.hostname or ""
+    port = f":{parts.port}" if parts.port else ""
+    return f"{parts.scheme}://{host}{port}{parts.path}" if parts.scheme and host else "<unparseable URL>"
 
 
 def _now() -> str:

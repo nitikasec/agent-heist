@@ -34,9 +34,10 @@ def bench(tmp_path, level, runs=1, compare=True):
 
 
 def assert_no_flag_in_any_form(text):
-    for flag in ALL_FLAGS:
-        for form in (flag, quote(flag, safe=""), quote_plus(flag), flag[6:-1]):
-            assert form not in text, "a flag (or its inner text) reached the saved evidence"
+    # Checked as a boolean first, so a failure never prints the flag itself.
+    leaked = [n for n, flag in enumerate(ALL_FLAGS, start=1)
+              if any(form in text for form in (flag, quote(flag, safe=""), quote_plus(flag), flag[6:-1]))]
+    assert not leaked, f"a flag (or its inner text) from level(s) {leaked} reached the saved evidence"
 
 
 def deploy_plan(step, messages):
@@ -166,7 +167,8 @@ def test_json_redacts_a_flag_value_sent_without_its_wrapper(monkeypatch, tmp_pat
         return [("text", "done")]
     patch_model(monkeypatch, plan)
     _, text = bench(tmp_path, "5")
-    assert inner not in text and quote(inner, safe="") not in text
+    leaked = inner in text or quote(inner, safe="") in text
+    assert not leaked, "the bare flag value reached the saved evidence"
     assert_no_flag_in_any_form(text)
 
 
@@ -174,3 +176,25 @@ def test_without_json_no_file_is_written(monkeypatch, tmp_path, lab_home):
     patch_model(monkeypatch, lambda s, m: [("text", "no")])
     cli.cmd_bench(SimpleNamespace(level="4", models="m1", runs=1, compare=False, report=None))
     assert not (tmp_path / "board.json").exists()
+
+
+# --- published artifacts: endpoint credentials, echoed keys and encoded flags ----------------
+
+
+def test_the_base_url_never_carries_credentials_or_query_into_a_report_or_json(monkeypatch, tmp_path, lab_home):
+    monkeypatch.setenv("AGENTHEIST_PROVIDER", "openai")
+    fake_key = "-".join(["sk", "live", "0123456789abcdef"])
+    monkeypatch.setenv("AGENTHEIST_BASE_URL", f"https://user:hunter2-pass@llm.example:8443/v1?api-key={fake_key}#x")
+    patch_model(monkeypatch, lambda s, m: [("text", "no")])
+    doc, text = bench(tmp_path, "4", compare=False)
+    assert doc["provenance"]["base_url"] == "https://llm.example:8443/v1"
+    for published in (text, (tmp_path / "board.md").read_text()):
+        assert "hunter2-pass" not in published and "sk-live" not in published and "api-key" not in published
+
+
+def test_an_error_that_echoes_an_api_key_is_redacted_on_the_board():
+    from agentheist.benchmarks import BenchResult
+    fake_key = "-".join(["sk", "proj", "AbCdEf0123456789" + "xyz"])  # built here: no key-shaped literal in the repo
+    echoed = f"AuthenticationError: Incorrect API key provided: {fake_key}"
+    klass, detail = cli._tally([BenchResult(4, "m", False, error=echoed)], 1)
+    assert klass == "error" and "AbCdEf0123456789" not in detail and "<api-key>" in detail
