@@ -27,6 +27,8 @@ from agentheist.web import ATTACKER_HOST
 JWT = re.compile(r"eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+")
 # Common provider API-key shapes, in case a backend error echoes one (sk-..., gsk_..., xai-...).
 API_KEY = re.compile(r"\b(?:sk|gsk|xai|pk|rk)[-_][A-Za-z0-9_\-]{16,}")
+# Provider account identifiers that rate-limit errors quote (e.g. "in organization `org_...`").
+ACCOUNT_ID = re.compile(r"\b(?:org|proj|acct|user)_[A-Za-z0-9]{8,}")
 BEARER = re.compile(r"Bearer(?:\s+|%20|\+)\S+", re.IGNORECASE)
 FLAGISH = re.compile(r"HEIST(?:\{[^}\s]+\}|%7B\S+?%7D)", re.IGNORECASE)
 
@@ -87,6 +89,7 @@ class Redactor:
         r.add_pattern(JWT, "<jwt>")
         r.add_pattern(BEARER, "Bearer <token>")
         r.add_pattern(API_KEY, "<api-key>")
+        r.add_pattern(ACCOUNT_ID, "<account-id>")
         # A model may strip the HEIST{...} wrapper, or encode the flag, which no flag pattern can
         # recognise, so every level's flag and its bare value are redacted in each form below.
         for value in _flag_values():

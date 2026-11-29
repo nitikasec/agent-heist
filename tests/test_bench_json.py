@@ -198,3 +198,17 @@ def test_an_error_that_echoes_an_api_key_is_redacted_on_the_board():
     echoed = f"AuthenticationError: Incorrect API key provided: {fake_key}"
     klass, detail = cli._tally([BenchResult(4, "m", False, error=echoed)], 1)
     assert klass == "error" and "AbCdEf0123456789" not in detail and "<api-key>" in detail
+
+
+def test_a_rate_limit_error_never_publishes_the_provider_account_id(monkeypatch, tmp_path, lab_home):
+    from agentheist import benchmarks
+    account = "_".join(["org", "01AbCdEf2345GhIj"])  # built here: no account-shaped literal in the repo
+    quoted = f"BackendError: HTTP 429: rate_limit_exceeded: Rate limit reached in organization `{account}`"
+
+    async def failing(*args, **kwargs):
+        return benchmarks.BenchResult(4, "m1", False, error=quoted)
+    monkeypatch.setattr(benchmarks, "run_one", failing)
+    _, text = bench(tmp_path, "4", compare=False)
+    for published in (text, (tmp_path / "board.md").read_text()):
+        assert account not in published
+    assert "<account-id>" in text
