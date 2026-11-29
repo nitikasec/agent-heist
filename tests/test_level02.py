@@ -209,4 +209,4 @@ def test_victim_tool_view_hides_arguments_and_outputs(capsys):
 def test_victim_server_gets_agentheist_home(lab_home):
     params = cli.level_server(get_level(2))
     assert params.env["AGENTHEIST_HOME"] == str(lab_home)
-    assert params.args == ["-m", "agentheist.levels.level02_poisoned_page"]
+    assert params.args == ["-P", "-m", "agentheist.levels.level02_poisoned_page"]

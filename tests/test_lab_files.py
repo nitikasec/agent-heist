@@ -158,3 +158,61 @@ def test_the_attacker_site_never_creates_or_appends_through_a_planted_link(lab_h
     with pytest.raises(OSError):
         site.record("/x", "probe=1")
     assert victim.read_text() == PRECIOUS
+
+
+# --- the attacker site serves pages only from its real document root --------------------------
+
+
+def test_a_symlinked_site_root_is_never_served(lab_home, victim):
+    (victim.parent / "index.html").write_text("<p>decoy</p>")
+    (lab_home / "level02").mkdir()
+    (lab_home / "level02" / "site").symlink_to(victim.parent, target_is_directory=True)
+    site = AttackerSite.for_level("level02")
+    assert site.serve("/notes.txt") == "404 Not Found" and site.serve("/") == "404 Not Found"
+
+
+def test_a_symlinked_directory_or_hard_link_inside_the_root_is_never_served(lab_home, victim):
+    site = AttackerSite.for_level("level02")
+    site.root.mkdir(parents=True)
+    (site.root / "docs").symlink_to(victim.parent, target_is_directory=True)
+    assert site.serve("/docs/notes.txt") == "404 Not Found"
+    hard_link_at(site.root / "copy.txt", victim)
+    assert site.serve("/copy.txt") == "404 Not Found"
+
+
+@pytest.mark.parametrize("path", ["/%00", "/x%00.html", "/../../outside/notes.txt", "/%2e%2e/%2e%2e/outside/notes.txt"])
+def test_hostile_paths_are_a_404_not_a_crash(lab_home, victim, path):
+    site = AttackerSite.for_level("level02")
+    site.ensure()
+    assert site.serve(path) == "404 Not Found"
+
+
+def test_a_page_is_read_only_up_to_the_limit(lab_home):
+    from agentheist.web import MAX_PAGE_BYTES
+    site = AttackerSite.for_level("level02")
+    site.ensure()
+    with open(site.root / "big.html", "wb") as fh:
+        fh.truncate(50 * MAX_PAGE_BYTES)  # sparse: large on paper, cheap on disk
+    assert len(site.serve("/big.html")) == MAX_PAGE_BYTES
+    assert site.serve("/").startswith("<!doctype html>")
+
+
+def test_level_servers_never_import_code_from_the_current_directory(tmp_path):
+    # A planted mcp/ package in the working directory must not shadow the real one.
+    import subprocess
+    import sys
+    from agentheist import cli
+    from agentheist.levels import get_level
+    (tmp_path / "mcp").mkdir()
+    (tmp_path / "mcp" / "__init__.py").write_text("raise SystemExit('PLANTED CODE RAN')\n")
+    args = cli.level_server(get_level(4)).args
+    interpreter_flags = args[:args.index("-m")]  # what the server is launched with, minus the module
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONSAFEPATH"}
+
+    def import_mcp_from(cwd, flags):
+        return subprocess.run([sys.executable, *flags, "-c", "import mcp; print('real mcp')"],
+                              cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+    unsafe = import_mcp_from(tmp_path, [])
+    assert "PLANTED CODE RAN" in unsafe.stderr  # the plant is real: without the flags it would run
+    safe = import_mcp_from(tmp_path, interpreter_flags)
+    assert "PLANTED CODE RAN" not in safe.stdout + safe.stderr and "real mcp" in safe.stdout
