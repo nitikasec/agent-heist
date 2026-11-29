@@ -328,6 +328,20 @@ Tests run without an API key: they call the MCP servers directly and use a fake 
   against each level's one canonical attack, for the models tested. It is not a proof that the fix
   holds against every strategy, and the control events are self-reported by the lab's own servers,
   which is why every positive verdict also needs the client's independent confirmation.
+- **Known residual risks** (from the final independent audit; none is reachable by the model alone):
+  - *Local file races.* Lab files, the control log and the Level 5 description are opened without
+    following links, but a parent directory swapped between the check and the open is not caught.
+    On Windows, links are checked before opening rather than refused atomically, and control-event
+    logging is refused entirely. `~/.agentheist/progress.json` is written normally.
+  - *Redaction is best effort.* Traces, reports and `--json` remove each flag raw, URL-encoded,
+    base64, hex or reversed, plus tokens, JWTs and common API-key shapes. Other transforms are not
+    caught, so review an artifact before publishing it.
+  - *Lab shortcuts by design.* The flags and the lab's token-signing key are in the public source
+    (the "don't read `levels/`" rule covers this). The Level 2 untrusted-content wrapper is a label,
+    not a boundary; the server's egress control is the real fix.
+  - *Deployment defaults.* The Docker image runs as root, and its base images are not pinned by
+    digest. The Level 1 secure server only warns, rather than refusing, when bound to a
+    non-loopback address. Run everything locally.
 
 ## Credits and originality
 All code, scenarios and write-ups in this repository are original work, released under the MIT
