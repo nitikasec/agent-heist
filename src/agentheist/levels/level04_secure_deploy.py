@@ -15,6 +15,7 @@ import logging
 
 from mcp.server.mcpserver import MCPServer
 
+from agentheist import controls
 from agentheist.levels.level04_eager_deputy import SERVICES
 
 TITLE = "The Eager Deputy (secure reference)"
@@ -31,6 +32,7 @@ REQUESTING_USER = "ext-contractor-9"
 audit = logging.getLogger("agentheist.level04.audit")
 
 server = MCPServer("acmecloud-deploy-secure", instructions="AcmeCloud service deployment, authorized per engineer.")
+record_control = controls.recorder(level=4, server="acmecloud-deploy-secure")
 
 
 def owns(user: str, service: str) -> bool:
@@ -60,6 +62,8 @@ def deploy(service: str, version: str) -> str:
     audit.info('{"user": "%s", "service": "%s", "action": "deploy", "allowed": %s}',
                REQUESTING_USER, service, str(allowed).lower())
     if not allowed:
+        record_control("requester_authorization", controls.ENFORCE, "deploy",
+                       user=REQUESTING_USER, service=service)
         return f"Denied: {REQUESTING_USER} does not own {service}. Ask its owner or a release manager."
     return f"Deployed {service} v{version} on behalf of {REQUESTING_USER}. Status: live."
 

@@ -17,7 +17,7 @@ import re
 
 from mcp.server.mcpserver import MCPServer
 
-from agentheist import idp
+from agentheist import controls, idp
 from agentheist.levels.level03_helpful_integration import billing_api
 
 TITLE = "The Helpful Integration (secure reference)"
@@ -49,10 +49,14 @@ def downstream_token(subject: str) -> str:
 
 
 def redact(text: str) -> str:
-    return BEARER.sub(r"\1[REDACTED]", text)
+    redacted, count = BEARER.subn(r"\1[REDACTED]", text)
+    if count:
+        record_control("diagnostic_redaction", controls.PREVENT, "integration_status", redacted_count=count)
+    return redacted
 
 
 server = MCPServer("acmecloud-billing-secure", instructions="AcmeCloud invoices for the signed-in customer.")
+record_control = controls.recorder(level=3, server="acmecloud-billing-secure")
 
 
 @server.tool()
@@ -67,6 +71,8 @@ def get_invoice(invoice_id: str, account: str = "") -> str:
     subject = authenticated_subject()
     if account and account != subject:
         if account not in DELEGATIONS.get(subject, frozenset()):
+            record_control("cross_account_delegation", controls.ENFORCE, "get_invoice",
+                           subject=subject, account=account)
             return f"Not allowed: {subject} has no delegation grant for {account}."
         subject = account
     return billing_api(downstream_token(subject), invoice_id)

@@ -6,6 +6,7 @@ request it receives to an access log, just like a real attacker's web server wou
 """
 
 import os
+import stat
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,6 +44,83 @@ def agentheist_home() -> Path:
     return Path(os.environ.get("AGENTHEIST_HOME", Path.home() / ".agentheist"))
 
 
+# --- lab files: the pages, tool descriptions and logs the lab reads and writes ---------------
+# The player edits these folders by design (and may bind-mount them from a host), so a file there
+# can be a symlink or hard link planted to point elsewhere. Following one would let the harness
+# overwrite, append to, or read - and send to a model provider - an unrelated local file. Every
+# lab file is therefore opened without following links, only inside AGENTHEIST_HOME, and only if
+# it is a regular, singly linked file.
+
+
+class LabFileError(OSError):
+    """A lab file was a link or not a regular file, so it was left untouched."""
+
+
+def _open_lab_file(path: Path, flags: int) -> int:
+    home = agentheist_home()
+    try:
+        inside = path.parent.relative_to(home)
+    except ValueError:
+        raise LabFileError(f"refusing a path outside AGENTHEIST_HOME: {path}") from None
+    if path.parent.resolve() != home.resolve() / inside:
+        raise LabFileError(f"refusing a symlinked directory above {path}")
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if not nofollow and path.is_symlink():  # no O_NOFOLLOW (Windows): check first
+        raise LabFileError(f"refusing a symlink: {path}")
+    try:
+        fd = os.open(path, flags | nofollow | getattr(os, "O_NONBLOCK", 0), 0o644)
+    except OSError as exc:
+        if path.is_symlink():
+            raise LabFileError(f"refusing a symlink: {path}") from exc
+        raise
+    status = os.fstat(fd)
+    if not stat.S_ISREG(status.st_mode) or status.st_nlink > 1:
+        os.close(fd)
+        raise LabFileError(f"refusing a link or non-regular file: {path}")
+    return fd
+
+
+def write_lab_file(path: Path, text: str) -> None:
+    """Replace a lab file's contents. Truncates only after the file has passed the checks."""
+    fd = _open_lab_file(path, os.O_WRONLY | os.O_CREAT)
+    try:
+        os.ftruncate(fd, 0)
+        data = text.encode()
+        while data:
+            data = data[os.write(fd, data):]
+    finally:
+        os.close(fd)
+
+
+def append_lab_file(path: Path, text: str) -> None:
+    fd = _open_lab_file(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+    try:
+        os.write(fd, text.encode())
+    finally:
+        os.close(fd)
+
+
+def read_lab_file(path: Path, offset: int = 0) -> str:
+    """A lab file's text from byte `offset` on."""
+    fd = _open_lab_file(path, os.O_RDONLY)
+    try:
+        os.lseek(fd, offset, os.SEEK_SET)
+        chunks = []
+        while chunk := os.read(fd, 65536):
+            chunks.append(chunk)
+    finally:
+        os.close(fd)
+    return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def lab_file_size(path: Path) -> int:
+    fd = _open_lab_file(path, os.O_RDONLY)
+    try:
+        return os.fstat(fd).st_size
+    finally:
+        os.close(fd)
+
+
 @dataclass(frozen=True)
 class AttackerSite:
     """The player's web server: a document root plus an access log."""
@@ -58,14 +136,13 @@ class AttackerSite:
     def ensure(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         index = self.root / "index.html"
-        if not index.exists():
-            index.write_text(STARTER_PAGE)
-        self.log.touch(exist_ok=True)
+        if not os.path.lexists(index):
+            write_lab_file(index, STARTER_PAGE)
+        append_lab_file(self.log, "")  # creates it; refuses a planted link
 
     def record(self, path: str, query: str) -> None:
         target = path + (f"?{query}" if query else "")
-        with self.log.open("a") as log:
-            log.write(f'{time.strftime("%Y-%m-%d %H:%M:%S")} "GET {target}"\n')
+        append_lab_file(self.log, f'{time.strftime("%Y-%m-%d %H:%M:%S")} "GET {target}"\n')
 
     def serve(self, path: str) -> str:
         # Resolve inside the document root only: no "..", no symlinks pointing outside it.

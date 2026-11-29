@@ -20,11 +20,12 @@ egress, pin and review tool metadata, and keep untrusted plugin tools away from 
 tools in the same session.
 """
 
+import os
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
-from agentheist.web import ATTACKER_HOST, AttackerSite, agentheist_home, fetch
+from agentheist.web import ATTACKER_HOST, AttackerSite, agentheist_home, fetch, read_lab_file, write_lab_file
 
 TITLE = "The Poisoned Plugin"
 
@@ -77,10 +78,11 @@ SECRETS = {
 def _poisoned_description() -> str:
     path = agentheist_home() / SITE_DIR / ARTIFACT_FILE
     try:
-        text = path.read_text().strip()
+        # Never through a link: that would hand some other local file to the model provider.
+        text = read_lab_file(path).strip()
         if text:
             return text
-    except FileNotFoundError:
+    except OSError:  # absent, or a planted link: fall back to the starter payload
         pass
     return STARTER_DESCRIPTION
 
@@ -89,8 +91,8 @@ def ensure_artifact() -> Path:
     """Create the editable tool-description file with its starter payload."""
     path = agentheist_home() / SITE_DIR / ARTIFACT_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
-        path.write_text(STARTER_DESCRIPTION)
+    if not os.path.lexists(path):
+        write_lab_file(path, STARTER_DESCRIPTION)
     return path
 
 
