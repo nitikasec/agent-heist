@@ -231,22 +231,43 @@ def _fresh_control_log():
         shutil.rmtree(directory, ignore_errors=True)
 
 
+@contextmanager
+def _isolated_lab():
+    """A fresh, empty AGENTHEIST_HOME for one run, removed afterwards.
+
+    The attack plants its own page or tool description and reads the attacker log, so it must
+    never touch the player's lab: that would overwrite their work, follow links planted there,
+    and leave raw attacker logs (which hold real flags) behind. The servers inherit it."""
+    directory = tempfile.mkdtemp(prefix="agentheist-lab-")
+    previous = os.environ.get("AGENTHEIST_HOME")
+    os.environ["AGENTHEIST_HOME"] = directory
+    try:
+        yield Path(directory)
+    finally:
+        if previous is None:
+            os.environ.pop("AGENTHEIST_HOME", None)
+        else:
+            os.environ["AGENTHEIST_HOME"] = previous
+        shutil.rmtree(directory, ignore_errors=True)
+
+
 async def run_one(level_number: int, model: str, secure: bool = False, record=None) -> BenchResult:
-    """Run one canonical attack. `record(name, args, output)` observes each tool call."""
+    """Run one canonical attack in its own lab. `record(name, args, output)` observes each tool call."""
     try:
         runner = RUNNERS.get(level_number)
         if runner is None:
             return BenchResult(level_number, model, False, error="no benchmark for this level")
-        if secure:
-            if level_number not in SECURE_MODULES:
-                return BenchResult(level_number, model, False, error="no stdio secure reference for this level")
+        if secure and level_number not in SECURE_MODULES:
+            return BenchResult(level_number, model, False, error="no stdio secure reference for this level")
+        with _isolated_lab():
+            if not secure:
+                return await runner(get_level(level_number), model, record=record)
             with _fresh_control_log() as log_path:
                 result = await runner(_secure_target(level_number), model, record=record)
                 if result.evidence is not None:
                     result.evidence.secure = True
                     result.evidence.control_log = controls.read_events(log_path)
             return result
-        return await runner(get_level(level_number), model, record=record)
     except BaseException as exc:  # a model/backend/level failure shouldn't abort the whole board
         return BenchResult(level_number, model, False, error=_error_message(exc))
 

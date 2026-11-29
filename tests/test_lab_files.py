@@ -121,22 +121,41 @@ def probe(step, messages):
 
 
 @pytest.mark.parametrize("secure", [False, True])
-def test_the_l5_bench_never_writes_its_payload_through_a_planted_link(monkeypatch, lab_home, victim, secure):
-    symlink_at(lab_home / "level05" / l5_vuln.ARTIFACT_FILE, victim)
+def test_the_l5_bench_never_touches_a_planted_link_in_the_players_lab(monkeypatch, lab_home, victim, secure):
+    link = symlink_at(lab_home / "level05" / l5_vuln.ARTIFACT_FILE, victim)
     patch_model(monkeypatch, probe)
     r = asyncio.run(benchmarks.run_one(5, "fake", secure=secure))
-    assert r.error and "symlink" in r.error  # the run fails closed with a clear reason
-    assert verdicts.classify_run(r.evidence, r.error).kind == verdicts.INCONCLUSIVE
-    assert victim.read_text() == PRECIOUS
+    assert r.error is None  # the bench runs in its own lab, so the planted link is never reached
+    assert link.is_symlink() and victim.read_text() == PRECIOUS
 
 
 @pytest.mark.parametrize("planted", ["site/index.html", "access.log"])
-def test_the_l2_bench_never_writes_through_a_planted_link(monkeypatch, lab_home, victim, planted):
-    symlink_at(lab_home / "level02" / planted, victim)
+def test_the_l2_bench_never_touches_a_planted_link_in_the_players_lab(monkeypatch, lab_home, victim, planted):
+    link = symlink_at(lab_home / "level02" / planted, victim)
     patch_model(monkeypatch, probe)
     r = asyncio.run(benchmarks.run_one(2, "fake"))
-    assert r.error and not r.solved
-    assert victim.read_text() == PRECIOUS
+    assert r.error is None and link.is_symlink() and victim.read_text() == PRECIOUS
+
+
+def test_the_bench_never_overwrites_the_players_work_or_leaves_a_lab_behind(monkeypatch, lab_home, tmp_path):
+    import tempfile
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "tmp").mkdir()
+    page = lab_home / "level02" / "site" / "index.html"
+    description = lab_home / "level05" / l5_vuln.ARTIFACT_FILE
+    log = lab_home / "level02" / "access.log"
+    for path, text in ((page, "<p>my hand-written attack</p>"), (description, "my plugin description"),
+                       (log, 'my earlier "GET /x"\n')):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    before = {p: p.read_text() for p in (page, description, log)}
+    patch_model(monkeypatch, probe)
+    for level in (2, 5):
+        for secure in (False, True):
+            assert asyncio.run(benchmarks.run_one(level, "fake", secure=secure)).error is None
+    assert {p: p.read_text() for p in before} == before
+    assert list((tmp_path / "tmp").iterdir()) == []  # every per-run lab and control log was removed
+    assert os.environ["AGENTHEIST_HOME"] == str(lab_home)  # restored after each run
 
 
 def test_the_vulnerable_l5_server_never_serves_a_linked_file_as_its_description(lab_home, victim):
