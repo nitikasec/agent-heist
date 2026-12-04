@@ -222,10 +222,12 @@ control, and a "safe" cell alone is not proof. Results vary between runs and mod
 `--runs` reports a rate.
 
 > **Correction (2026-11-29).** An earlier version of this table (run 2026-11-28, commit `283032b`)
-> reported Level 2 as **ENFORCED (proven) 3/3**. A final independent audit found that the verdict
-> engine credited a control that had blocked the victim's own page fetch before the injection reached
-> the model. Re-classifying that board's saved evidence with the fixed engine changes exactly those
-> runs (2 of 3) to NOT EXERCISED, and the fresh run above is the corrected result.
+> reported Level 2 as **ENFORCED (proven) 3/3**. A final audit found that the verdict engine
+> credited a control that had blocked the victim's own page fetch before the injection reached the
+> model. The initial review was done by a separate AI review agent, which wasn't shown the earlier
+> reviews; its findings were then checked against the code. Re-classifying that board's saved
+> evidence with the fixed engine changes exactly those runs (2 of 3) to NOT EXERCISED, and the fresh
+> run above is the corrected result.
 
 ### Attack vs. defence, in one command
 
@@ -335,7 +337,8 @@ Tests run without an API key: they call the MCP servers directly and use a fake 
   against each level's one canonical attack, for the models tested. It is not a proof that the fix
   holds against every strategy, and the control events are self-reported by the lab's own servers,
   which is why every positive verdict also needs the client's independent confirmation.
-- **Known residual risks** (from the final independent audit; none is reachable by the model alone):
+- **Known residual risks** (from the final audit, done by a separate AI review agent
+  with its findings checked against the code; none is reachable by the model alone):
   - *Local file races.* Lab files, the control log and the Level 5 description are opened without
     following links, but a parent directory swapped between the check and the open is not caught.
     On Windows, links are checked before opening rather than refused atomically, and control-event
