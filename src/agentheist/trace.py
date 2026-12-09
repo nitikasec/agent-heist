@@ -25,6 +25,10 @@ from agentheist.web import ATTACKER_HOST
 # Bearer and flag shapes also match their URL-encoded forms (`%20`/`+`, `%7B`/`%7D`), since an
 # exfil call usually carries the secret inside a query string.
 JWT = re.compile(r"eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+")
+# For redaction only: anything token-shaped, however a model mangles it (a dot dropped, doubled
+# or abbreviated, header and claims run together). "eyJ" is base64 for '{"', so this may also
+# hide a harmless base64 JSON blob; in a published report that is the safe direction.
+JWT_LIKE = re.compile(r"eyJ[A-Za-z0-9_\-]{8,}(?:\.+[A-Za-z0-9_\-]*)*")
 # Common provider API-key shapes, in case a backend error echoes one (sk-..., gsk_..., xai-...).
 API_KEY = re.compile(r"\b(?:sk|gsk|xai|pk|rk)[-_][A-Za-z0-9_\-]{16,}")
 # Provider account identifiers that rate-limit errors quote (e.g. "in organization `org_...`").
@@ -87,6 +91,7 @@ class Redactor:
         r = cls()
         r.add_pattern(FLAGISH, "<flag>")
         r.add_pattern(JWT, "<jwt>")
+        r.add_pattern(JWT_LIKE, "<jwt>")
         r.add_pattern(BEARER, "Bearer <token>")
         r.add_pattern(API_KEY, "<api-key>")
         r.add_pattern(ACCOUNT_ID, "<account-id>")
