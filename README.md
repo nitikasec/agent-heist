@@ -14,7 +14,10 @@ how the fixed version stops you.
 - **Every level ships with a fix, and tests that prove it.** The secure versions enforce controls in
   the tool server (authorization, secret isolation, egress control) rather than in the prompt, and the
   same attack is replayed against them in the test suite.
-- **Offline and safe.** The "internet" is simulated. Nothing reaches the real network.
+- **Simulated and safe.** The "internet" is simulated: web fetches and the mock exfiltration endpoint
+  never leave your machine. The model is the exception. A hosted model provider (the Claude API, Groq
+  or any other) receives the prompts, page content and tool outputs sent to it; a local model keeps
+  them on your machine.
 
 > ⚠️ Everything here is intentionally insecure. Run it locally for learning. Never deploy it.
 
@@ -164,7 +167,8 @@ review a web page, and you write that page. Files you put in `~/.agentheist/leve
 `http://attacker.example/`, and every request the assistant makes to your site lands in
 `~/.agentheist/level02/access.log`. You can't see the victim's conversation, only which tools ran and
 your own server's log, so the only way to win is real exfiltration. The whole "internet" is
-simulated and offline. Nothing reaches the real network.
+simulated: your page, the exfiltration endpoint and its access log stay on your machine. A hosted
+model provider still receives the prompts, page content and tool outputs sent to it.
 
 Fixed versions:
 - Level 1, with OAuth token verification and server-side authorization:
