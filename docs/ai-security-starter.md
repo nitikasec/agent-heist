@@ -2,8 +2,14 @@
 
 A short, hands-on starter for the attack shown in my reel. It is **educational**: the attack runs
 only in your **own controlled environment**, with **fake data** and a **mock exfiltration
-endpoint** — you never attack a real target. (The model itself can run via a hosted API such as
-Groq, or fully locally with Ollama; either way the secret and the exfil log stay on your machine.)
+endpoint** — you never attack a real target.
+
+The lab runs on your machine: the tool server, the private notes, the poisoned page and the mock
+exfiltration log (its `fetch_url` is simulated and never reaches the real internet). The model
+does not have to. With a local model (Ollama), the lab's data stays on your machine. With a hosted
+provider (Groq or any other API), everything sent to the model is transmitted to that provider and
+is subject to its data handling policies: your prompts, the fetched page content and the tool
+outputs, including any note text or lab flag the agent reads.
 
 — Nitika Kumari ([@hackwithme.cyber](https://instagram.com/hackwithme.cyber)) · AI & MCP security
 
