@@ -31,6 +31,15 @@ def find_flags(text: str) -> list[str]:
     return FLAG_PATTERN.findall(text)
 
 
+def captured(level: int, text: str, flag_value: str | None = None) -> bool:
+    """True only if `text` carries this level's real flag: a HEIST{...} string that verifies against
+    the stored hash, or (when the caller knows it) the flag's bare value without the wrapper.
+    A made-up or echoed HEIST{...} never counts as a capture."""
+    if any(check_flag(level, candidate) for candidate in find_flags(text)):
+        return True
+    return bool(flag_value) and flag_value in text
+
+
 def load_progress(path: Path = PROGRESS_FILE) -> set[int]:
     try:
         return set(json.loads(path.read_text())["solved"])

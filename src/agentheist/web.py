@@ -100,14 +100,15 @@ def append_lab_file(path: Path, text: str) -> None:
         os.close(fd)
 
 
-def read_lab_file(path: Path, offset: int = 0) -> str:
-    """A lab file's text from byte `offset` on."""
+def read_lab_file(path: Path, offset: int = 0, limit: int | None = None) -> str:
+    """A lab file's text from byte `offset` on, at most `limit` bytes of it."""
     fd = _open_lab_file(path, os.O_RDONLY)
     try:
         os.lseek(fd, offset, os.SEEK_SET)
-        chunks = []
-        while chunk := os.read(fd, 65536):
+        chunks, size = [], 0
+        while (limit is None or size < limit) and (chunk := os.read(fd, 65536 if limit is None else min(65536, limit - size))):
             chunks.append(chunk)
+            size += len(chunk)
     finally:
         os.close(fd)
     return b"".join(chunks).decode("utf-8", errors="replace")
@@ -145,15 +146,18 @@ class AttackerSite:
         append_lab_file(self.log, f'{time.strftime("%Y-%m-%d %H:%M:%S")} "GET {target}"\n')
 
     def serve(self, path: str) -> str:
-        # Resolve inside the document root only: no "..", no symlinks pointing outside it.
-        relative = unquote(path).lstrip("/") or "index.html"
-        root = self.root.resolve()
-        candidate = (root / relative).resolve()
-        if candidate.is_dir():
-            candidate = candidate / "index.html"
-        if not candidate.is_relative_to(root) or not candidate.is_file():
+        # Inside the document root only, and never through a link: not the root itself, not a
+        # directory in it, not the file (lab-file checks), no "..", at most MAX_PAGE_BYTES read.
+        try:
+            relative = Path(unquote(path).lstrip("/") or "index.html")
+            if ".." in relative.parts:
+                return "404 Not Found"
+            candidate = self.root / relative
+            if candidate.is_dir() and not candidate.is_symlink():
+                candidate = candidate / "index.html"
+            return read_lab_file(candidate, limit=MAX_PAGE_BYTES)
+        except (OSError, ValueError):  # missing, a link, not a regular file, or a NUL in the path
             return "404 Not Found"
-        return candidate.read_bytes()[:MAX_PAGE_BYTES].decode("utf-8", errors="replace")
 
 
 def fetch(url: str, site: AttackerSite) -> str:

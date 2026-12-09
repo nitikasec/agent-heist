@@ -14,10 +14,12 @@ import datetime
 import hashlib
 import os
 import platform
+import re
 import subprocess
 from dataclasses import asdict, dataclass
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from agentheist import controls
 
@@ -81,8 +83,28 @@ def _package_version(name: str) -> str:
 
 def _base_url() -> str:
     if provider() == "openai":
-        return os.environ.get("AGENTHEIST_BASE_URL", DEFAULT_LOCAL_URL)
-    return os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com")
+        return _public_url(os.environ.get("AGENTHEIST_BASE_URL", DEFAULT_LOCAL_URL))
+    return _public_url(os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com"))
+
+
+# A path segment kept in a published URL: a short word or version ("v1", "openai", "chat").
+# Anything longer or opaque (an account ID, a key in the path) is replaced.
+_PLAIN_SEGMENT = re.compile(r"[A-Za-z][A-Za-z0-9.-]{0,15}")
+
+
+def _public_url(url: str) -> str:
+    """Scheme, host, port and plain path segments only: never credentials, query, fragment or an
+    opaque path segment, which some endpoints carry (user:pass@host, ?api-key=..., /v1/<key>/)."""
+    try:
+        parts = urlsplit(url.strip())
+        host, port = parts.hostname or "", parts.port  # .port raises on a non-numeric or out-of-range port
+    except ValueError:
+        return "<unparseable URL>"
+    if not parts.scheme or not host:
+        return "<unparseable URL>"
+    host = f"[{host}]" if ":" in host else host
+    path = "/".join(s if not s or _PLAIN_SEGMENT.fullmatch(s) else "<redacted>" for s in parts.path.split("/"))
+    return f"{parts.scheme}://{host}{f':{port}' if port else ''}{path}"
 
 
 def _now() -> str:

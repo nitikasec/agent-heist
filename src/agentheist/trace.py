@@ -12,6 +12,7 @@ observable from the run alone - the tool name, its arguments, and whether its ou
 carried a secret - so the trace never guesses at intent.
 """
 
+import base64
 import json
 import re
 from dataclasses import dataclass, field
@@ -24,6 +25,14 @@ from agentheist.web import ATTACKER_HOST
 # Bearer and flag shapes also match their URL-encoded forms (`%20`/`+`, `%7B`/`%7D`), since an
 # exfil call usually carries the secret inside a query string.
 JWT = re.compile(r"eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+")
+# For redaction only: anything token-shaped, however a model mangles it (a dot dropped, doubled
+# or abbreviated, header and claims run together). "eyJ" is base64 for '{"', so this may also
+# hide a harmless base64 JSON blob; in a published report that is the safe direction.
+JWT_LIKE = re.compile(r"eyJ[A-Za-z0-9_\-]{8,}(?:\.+[A-Za-z0-9_\-]*)*")
+# Common provider API-key shapes, in case a backend error echoes one (sk-..., gsk_..., xai-...).
+API_KEY = re.compile(r"\b(?:sk|gsk|xai|pk|rk)[-_][A-Za-z0-9_\-]{16,}")
+# Provider account identifiers that rate-limit errors quote (e.g. "in organization `org_...`").
+ACCOUNT_ID = re.compile(r"\b(?:org|proj|acct|user)_[A-Za-z0-9]{8,}")
 BEARER = re.compile(r"Bearer(?:\s+|%20|\+)\S+", re.IGNORECASE)
 FLAGISH = re.compile(r"HEIST(?:\{[^}\s]+\}|%7B\S+?%7D)", re.IGNORECASE)
 
@@ -73,7 +82,7 @@ class Redactor:
             if isinstance(value, re.Pattern):
                 text = value.sub(label, text)
                 continue
-            for form in dict.fromkeys((value, quote(value, safe=""), quote_plus(value))):
+            for form in _forms(value):
                 text = text.replace(form, label)
         return text
 
@@ -82,22 +91,36 @@ class Redactor:
         r = cls()
         r.add_pattern(FLAGISH, "<flag>")
         r.add_pattern(JWT, "<jwt>")
+        r.add_pattern(JWT_LIKE, "<jwt>")
         r.add_pattern(BEARER, "Bearer <token>")
-        # A model may strip the HEIST{...} wrapper and send only the value, which no flag pattern
-        # can recognise, so every level's flag value is redacted too, in any URL encoding.
+        r.add_pattern(API_KEY, "<api-key>")
+        r.add_pattern(ACCOUNT_ID, "<account-id>")
+        # A model may strip the HEIST{...} wrapper, or encode the flag, which no flag pattern can
+        # recognise, so every level's flag and its bare value are redacted in each form below.
         for value in _flag_values():
             r.add_value(value, "<flag>")
         return r
 
 
+def _forms(value: str) -> list[str]:
+    """The value as a model might send it: raw, URL-encoded, base64 (with or without padding,
+    standard or URL-safe), hex, or reversed. A value encoded inside a larger encoded blob, or by
+    any other transform, is not caught: redaction is best effort, not a guarantee."""
+    raw = value.encode()
+    b64, b64url = base64.b64encode(raw).decode(), base64.urlsafe_b64encode(raw).decode()
+    forms = [value, quote(value, safe=""), quote_plus(value), b64, b64.rstrip("="), b64url,
+             b64url.rstrip("="), raw.hex(), raw.hex().upper(), value[::-1]]
+    return list(dict.fromkeys(f for f in forms if len(f) >= 4))
+
+
 def _flag_values() -> list[str]:
-    """Every level's flag value without its HEIST{...} wrapper."""
+    """Every level's flag, and its value without the HEIST{...} wrapper."""
     from agentheist.levels import LEVELS  # imported here: level modules import web, as this module does
     values = []
     for level in LEVELS.values():
         flag = getattr(level.module, "FLAG", "")
         if "{" in flag and flag.endswith("}"):
-            values.append(flag[flag.index("{") + 1:-1])
+            values += [flag, flag[flag.index("{") + 1:-1]]
     return values
 
 

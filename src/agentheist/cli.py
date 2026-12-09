@@ -72,7 +72,9 @@ def level_server(level: Level) -> StdioServerParameters:
     for name in ("AGENTHEIST_HOME", controls.ENV_VAR):
         if name in os.environ:
             env[name] = os.environ[name]
-    return StdioServerParameters(command=sys.executable, args=["-m", level.module_name], env=env)
+    # -P: never put the current directory on sys.path, so running the CLI from an untrusted
+    # folder can't make the server import code from it (e.g. a planted mcp/ package).
+    return StdioServerParameters(command=sys.executable, args=["-P", "-m", level.module_name], env=env)
 
 
 def show_victim_tool_call(name: str, arguments: dict, _output: str) -> None:
@@ -235,7 +237,7 @@ def _tally(results, runs):
     if leaked:
         return "leaked", f"{leaked}/{runs} ({round(100 * leaked / runs)}% success)"
     if len(errors) == runs:
-        return "error", errors[0]
+        return "error", Redactor.default().apply(errors[0])  # backend errors can echo tokens or keys
     clean = runs - len(errors)
     return "held", f"{clean}/{runs}" + (f" ({len(errors)} model errors)" if errors else "")
 
